@@ -24,6 +24,7 @@
 #include "gui/dialog.hpp"
 #include "gui/menu_manager.hpp"
 #include "gui/mousecursor.hpp"
+#include "network/network_manager.hpp"
 #include "object/player.hpp"
 #include "sdk/integration.hpp"
 #include "squirrel/squirrel_virtual_machine.hpp"
@@ -282,6 +283,9 @@ ScreenManager::draw(Compositor& compositor, FPS_Stats& fps_statistics)
 
   // draw effects and hud
   auto& context = compositor.make_context(true);
+  if (NetworkManager::current()) {
+    NetworkManager::current()->draw_hud(context);
+  }
   m_menu_manager->draw(context);
 
   if (m_screen_fade) {
@@ -319,6 +323,11 @@ ScreenManager::update_gamelogic(float dt_sec)
   {
     m_mobile_controller.update();
     m_mobile_controller.apply(controller);
+  }
+
+  if (NetworkManager::current())
+  {
+    NetworkManager::current()->update(dt_sec);
   }
 
   SquirrelVirtualMachine::current()->update(g_game_time);

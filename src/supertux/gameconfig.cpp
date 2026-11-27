@@ -142,6 +142,21 @@ Config::Config() :
   multiplayer_multibind(false),
   multiplayer_buzz_controllers(true),
   multiplayer_no_limit(false),
+  multiplayer_leash_enabled(false),
+  multiplayer_leash_length(320.0f),
+  multiplayer_leash_stiffness(16.0f),
+  multiplayer_leash_reel_force(1400.0f),
+  multiplayer_leash_min_reel_length(48.0f),
+  multiplayer_leash_topology(0),
+  multiplayer_leash_pull_sharing(0),
+  multiplayer_leash_style(0),
+  multiplayer_leash_rescue_hang(true),
+  multiplayer_leash_snap_teleport(false),
+  multiplayer_leash_snap_distance(900.0f),
+  multiplayer_custom_checkpoints(true),
+  p2p_nickname("Tux"),
+  p2p_last_room_code(),
+  p2p_port(27886),
   touch_haptic_feedback(true),
   touch_just_directional(true),
   repository_url()
@@ -419,6 +434,26 @@ Config::load()
     }
   }
 
+  std::optional<ReaderMapping> config_multiplayer_mapping;
+  if (config_mapping.get("multiplayer", config_multiplayer_mapping))
+  {
+    config_multiplayer_mapping->get("leash_enabled", multiplayer_leash_enabled);
+    config_multiplayer_mapping->get("leash_length", multiplayer_leash_length);
+    config_multiplayer_mapping->get("leash_stiffness", multiplayer_leash_stiffness);
+    config_multiplayer_mapping->get("leash_reel_force", multiplayer_leash_reel_force);
+    config_multiplayer_mapping->get("leash_min_reel_length", multiplayer_leash_min_reel_length);
+    config_multiplayer_mapping->get("leash_topology", multiplayer_leash_topology);
+    config_multiplayer_mapping->get("leash_pull_sharing", multiplayer_leash_pull_sharing);
+    config_multiplayer_mapping->get("leash_style", multiplayer_leash_style);
+    config_multiplayer_mapping->get("leash_rescue_hang", multiplayer_leash_rescue_hang);
+    config_multiplayer_mapping->get("leash_snap_teleport", multiplayer_leash_snap_teleport);
+    config_multiplayer_mapping->get("leash_snap_distance", multiplayer_leash_snap_distance);
+    config_multiplayer_mapping->get("custom_checkpoints", multiplayer_custom_checkpoints);
+    config_multiplayer_mapping->get("p2p_nickname", p2p_nickname);
+    config_multiplayer_mapping->get("p2p_last_room_code", p2p_last_room_code);
+    config_multiplayer_mapping->get("p2p_port", p2p_port);
+  }
+
   check_values();
   m_initial = false;
 }
@@ -613,6 +648,26 @@ Config::save()
   }
   writer.end_list("editor");
 
+  writer.start_list("multiplayer");
+  {
+    writer.write("leash_enabled", multiplayer_leash_enabled);
+    writer.write("leash_length", multiplayer_leash_length);
+    writer.write("leash_stiffness", multiplayer_leash_stiffness);
+    writer.write("leash_reel_force", multiplayer_leash_reel_force);
+    writer.write("leash_min_reel_length", multiplayer_leash_min_reel_length);
+    writer.write("leash_topology", multiplayer_leash_topology);
+    writer.write("leash_pull_sharing", multiplayer_leash_pull_sharing);
+    writer.write("leash_style", multiplayer_leash_style);
+    writer.write("leash_rescue_hang", multiplayer_leash_rescue_hang);
+    writer.write("leash_snap_teleport", multiplayer_leash_snap_teleport);
+    writer.write("leash_snap_distance", multiplayer_leash_snap_distance);
+    writer.write("custom_checkpoints", multiplayer_custom_checkpoints);
+    writer.write("p2p_nickname", p2p_nickname);
+    writer.write("p2p_last_room_code", p2p_last_room_code);
+    writer.write("p2p_port", p2p_port);
+  }
+  writer.end_list("multiplayer");
+
   writer.end_list("supertux-config");
 }
 
@@ -620,6 +675,15 @@ void
 Config::check_values()
 {
   camera_peek_multiplier = math::clamp(camera_peek_multiplier, 0.f, 1.f);
+  multiplayer_leash_length = math::clamp(multiplayer_leash_length, 64.f, 2048.f);
+  multiplayer_leash_stiffness = math::clamp(multiplayer_leash_stiffness, 2.f, 60.f);
+  multiplayer_leash_reel_force = math::clamp(multiplayer_leash_reel_force, 200.f, 4000.f);
+  multiplayer_leash_min_reel_length = math::clamp(multiplayer_leash_min_reel_length, 24.f, multiplayer_leash_length);
+  multiplayer_leash_topology = math::clamp(multiplayer_leash_topology, 0, 2);
+  multiplayer_leash_pull_sharing = math::clamp(multiplayer_leash_pull_sharing, 0, 2);
+  multiplayer_leash_style = math::clamp(multiplayer_leash_style, 0, 2);
+  multiplayer_leash_snap_distance = math::clamp(multiplayer_leash_snap_distance, 192.f, 4096.f);
+  p2p_port = math::clamp(p2p_port, 1024, 65535);
 }
 
 bool

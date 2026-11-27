@@ -20,6 +20,7 @@
 
 #include "editor/editor.hpp"
 #include "control/input_manager.hpp"
+#include "network/network_manager.hpp"
 #include "object/player.hpp"
 #include "supertux/gameconfig.hpp"
 #include "supertux/globals.hpp"
@@ -79,6 +80,11 @@ GameControllerManager::process_button_event(const SDL_GamepadButtonEvent& ev)
       break;
 
     case SDL_GAMEPAD_BUTTON_NORTH:
+      set_control(Control::LEASH_REEL, ev.down);
+      break;
+
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+      set_control(Control::CUSTOM_CHECKPOINT, ev.down);
       break;
 
     case SDL_GAMEPAD_BUTTON_BACK:
@@ -94,9 +100,6 @@ GameControllerManager::process_button_event(const SDL_GamepadButtonEvent& ev)
       break;
 
     case SDL_GAMEPAD_BUTTON_LEFT_STICK:
-      break;
-
-    case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
       break;
 
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
@@ -205,6 +208,9 @@ GameControllerManager::process_axis_event(const SDL_GamepadAxisEvent& ev)
 void
 GameControllerManager::on_controller_added(int joystick_index)
 {
+  if (NetworkManager::current() && NetworkManager::current()->is_active())
+    return;
+
   if (!m_parent->can_add_user())
     return;
 

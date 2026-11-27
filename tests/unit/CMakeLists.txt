@@ -25,6 +25,20 @@ endfunction(make_unit_test)
 make_unit_test(MD5Test SOURCE md5_test.cpp
   EXTERNAL addon/md5.cpp)
 
+if(WIN32)
+  make_unit_test(RoomCodeTest SOURCE room_code_test.cpp
+    EXTERNAL network/room_code.cpp
+    LIBRARIES ws2_32)
+  make_unit_test(CloudflareTunnelTest SOURCE cloudflare_tunnel_test.cpp
+    EXTERNAL network/cloudflare_tunnel.cpp
+    LIBRARIES ws2_32)
+else()
+  make_unit_test(RoomCodeTest SOURCE room_code_test.cpp
+    EXTERNAL network/room_code.cpp)
+  make_unit_test(CloudflareTunnelTest SOURCE cloudflare_tunnel_test.cpp
+    EXTERNAL network/cloudflare_tunnel.cpp)
+endif()
+
 make_unit_test(AATriangleTest SOURCE aatriangle_test.cpp
   EXTERNAL math/aatriangle.cpp
   LIBRARIES SDL3 glm DEFINITIONS GLM_ENABLE_EXPERIMENTAL)

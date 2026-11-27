@@ -248,7 +248,8 @@ Player::Player(PlayerStatus& player_status, const std::string& name_, int player
   m_target_sliding_angle(0.0f),
   m_sliding_rotation_timer(),
   m_is_slidejump_falling(false),
-  m_was_crawling_before_slide(false)
+  m_was_crawling_before_slide(false),
+  m_p2p_forced_action()
 {
   m_name = name_;
   m_idle_timer.start(static_cast<float>(TIME_UNTIL_IDLE) / 1000.0f);
@@ -2334,6 +2335,11 @@ Player::draw(DrawingContext& context)
   // tracks Tux.) Note `context.get_time_offset()` is only nonzero if frame prediction is on.
   Vector draw_pos = get_pos() + context.get_time_offset() * m_physic.get_velocity();
 
+  if (!m_p2p_forced_action.empty() && m_sprite->has_action(m_p2p_forced_action))
+  {
+    set_action(m_p2p_forced_action);
+  }
+
   /* Draw Tux */
   if (!m_visible || (m_post_damage_safety_timer.started() && size_t(g_game_time * 40) % 2))
   {
@@ -3132,6 +3138,40 @@ Player::multiplayer_respawn()
 
   set_pos_reset(target->get_pos());
   m_target.reset();
+}
+
+void
+Player::p2p_revive_at(const Vector& pos)
+{
+  ungrab_object();
+  if (m_climbing)
+    stop_climbing(*m_climbing);
+  if (m_stone)
+    stop_rolling(false);
+
+  m_dying = false;
+  m_dead = false;
+  m_deactivated = false;
+  m_ghost_mode = false;
+  m_duck = false;
+  m_crawl = false;
+  m_backflipping = false;
+  m_dying_timer.stop();
+  set_group(COLGROUP_MOVING);
+  m_physic.reset();
+  m_physic.enable_gravity(true);
+  m_physic.set_gravity_modifier(1.0f);
+  m_target.reset();
+
+  m_col.set_size(TUX_WIDTH, is_big() ? BIG_TUX_HEIGHT : SMALL_TUX_HEIGHT);
+  set_pos_reset(pos);
+  make_temporarily_safe(1.5f);
+}
+
+void
+Player::p2p_force_action(const std::string& action)
+{
+  m_p2p_forced_action = action;
 }
 
 void

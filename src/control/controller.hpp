@@ -46,6 +46,9 @@ enum class Control {
   PEEK_UP,
   PEEK_DOWN,
 
+  LEASH_REEL,
+  CUSTOM_CHECKPOINT,
+
   CONTROLCOUNT
 };
 

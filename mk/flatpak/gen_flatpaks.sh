@@ -15,7 +15,7 @@ generate ()
 
 # I actually felt kind of clever for this. It's nice to actually feel something
 # sometimes. It's not even that clever, really.
-if [ "$1" == "clean" ]; then
+if [ "$1" = "clean" ]; then
     generate ()
     {
         rm -f "$DIR/../../org.supertux.${1}.yml"

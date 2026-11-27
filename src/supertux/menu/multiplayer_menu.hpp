@@ -23,5 +23,5 @@ class MultiplayerMenu final : public Menu
 public:
   MultiplayerMenu();
 
-  void menu_action(MenuItem& item) override {}
+  void menu_action(MenuItem& item) override;
 };

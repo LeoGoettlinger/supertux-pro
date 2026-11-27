@@ -45,6 +45,7 @@
 #include "supertux/menu/multiplayer_menu.hpp"
 #include "supertux/menu/multiplayer_players_menu.hpp"
 #include "supertux/menu/options_select_menu.hpp"
+#include "supertux/menu/p2p_menu.hpp"
 #include "supertux/menu/particle_editor_menu.hpp"
 #include "supertux/menu/particle_editor_save_as.hpp"
 #include "supertux/menu/particle_editor_open.hpp"
@@ -200,6 +201,9 @@ MenuStorage::create(MenuId menu_id)
 
     case MULTIPLAYER_PLAYERS_MENU:
       return std::make_unique<MultiplayerPlayersMenu>();
+
+    case P2P_MENU:
+      return std::make_unique<P2PMenu>();
 
     case NO_MENU:
       return std::unique_ptr<Menu>();

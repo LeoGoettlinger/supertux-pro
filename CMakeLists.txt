@@ -409,6 +409,7 @@ endif()
 
 if(WIN32)
   include(SuperTux/Win32)
+  target_link_libraries(supertux2 PUBLIC ws2_32)
 endif()
 
 if(EMSCRIPTEN)

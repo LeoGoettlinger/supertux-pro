@@ -193,6 +193,22 @@ public:
   bool multiplayer_buzz_controllers;
   bool multiplayer_no_limit;
 
+  bool multiplayer_leash_enabled;
+  float multiplayer_leash_length;
+  float multiplayer_leash_stiffness;
+  float multiplayer_leash_reel_force;
+  float multiplayer_leash_min_reel_length;
+  int multiplayer_leash_topology; // 0 = Chain (P1-P2-P3-P4), 1 = Star to Host (P1->All), 2 = All-to-All Web
+  int multiplayer_leash_pull_sharing; // 0 = Grounded Anchors, 1 = Equal 50/50, 2 = Host Anchors
+  int multiplayer_leash_style; // 0 = Classic Rope, 1 = Chain Links, 2 = Elastic Energy Beam
+  bool multiplayer_leash_rescue_hang;
+  bool multiplayer_leash_snap_teleport;
+  float multiplayer_leash_snap_distance;
+  bool multiplayer_custom_checkpoints;
+  std::string p2p_nickname;
+  std::string p2p_last_room_code;
+  int p2p_port;
+
   std::string repository_url;
 
   bool is_christmas() const;

@@ -1,0 +1,419 @@
+name: Build Downloadable Packages (DMG, AppImage, Deb, EXE, MSI)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '*'
+  pull_request: {}
+
+permissions:
+  contents: write
+
+jobs:
+  # ==========================================================================
+  # 1. GNU/Linux: .AppImage + .deb (with bundled cloudflared)
+  # ==========================================================================
+  linux-packages:
+    name: Linux (.AppImage & .deb)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            ninja-build \
+            build-essential \
+            dpkg-dev \
+            file \
+            fuse \
+            wget \
+            curl \
+            rename \
+            g++ \
+            libglu1-mesa-dev \
+            libogg-dev \
+            libvorbis-dev \
+            libopenal-dev \
+            libsdl3-dev \
+            libsdl3-image-dev \
+            libsdl3-ttf-dev \
+            libglib2.0-dev \
+            libfreetype6-dev \
+            libraqm-dev \
+            libglew-dev \
+            libglbinding-dev \
+            libcurl4-openssl-dev \
+            libglm-dev \
+            libfmt-dev \
+            libphysfs-dev \
+            zlib1g-dev
+
+      - name: Download standalone cloudflared (Linux amd64)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/bundled_tools"
+          curl -fSL -o "$GITHUB_WORKSPACE/bundled_tools/cloudflared" \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+          chmod +x "$GITHUB_WORKSPACE/bundled_tools/cloudflared"
+          "$GITHUB_WORKSPACE/bundled_tools/cloudflared" --version
+
+      - name: Configure & Build SuperTux
+        run: |
+          GIT_HASH="$(git rev-parse --short HEAD)"
+          GIT_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          mkdir -p build
+          cd build
+          cmake .. \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DENABLE_DISCORD=ON \
+            -DBUILD_TESTING=OFF \
+            -DGIT_HASH="$GIT_HASH" \
+            -DGIT_BRANCH="$GIT_BRANCH" \
+            -DCLOUDFLARED_BINARY_PATH="$GITHUB_WORKSPACE/bundled_tools/cloudflared" \
+            -DCMAKE_POLICY_VERSION_MINIMUM="3.5"
+          make -j"$(nproc)"
+
+      - name: Package .deb and .AppImage
+        working-directory: build
+        env:
+          OS_NAME: ubuntu-26.04
+          ARCH: 64
+          PACKAGE: 'ON'
+        run: |
+          mkdir -p upload
+          # 1) Build Debian/Ubuntu .deb package (includes /usr/games/cloudflared)
+          cpack -G DEB
+          mv ./*.deb upload/
+
+          # 2) Build portable .AppImage (includes usr/games/cloudflared inside AppDir)
+          ../.ci_scripts/build_appimage.sh
+          mv ~/out/*.AppImage upload/
+          ls -lh upload/
+
+      - name: Upload Linux .AppImage Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperTux-Linux-x86_64-AppImage
+          path: build/upload/*.AppImage
+          if-no-files-found: error
+
+      - name: Upload Linux .deb Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperTux-Linux-x86_64-Deb
+          path: build/upload/*.deb
+          if-no-files-found: error
+
+  # ==========================================================================
+  # 2. Windows: .msi + .exe Installer + Portable (with bundled cloudflared.exe)
+  # ==========================================================================
+  windows-packages:
+    name: Windows (.exe & .msi)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Cache vcpkg dependencies
+        id: cache-vcpkg
+        uses: actions/cache@v4
+        with:
+          path: C:/vcpkg-supertux/installed
+          key: win-x64-vcpkg-${{ hashFiles('.github/workflows/build-packages.yml') }}
+
+      - name: Install Windows dependencies via vcpkg
+        shell: pwsh
+        run: |
+          if (!(Test-Path "C:/vcpkg-supertux/vcpkg.exe")) {
+            git clone https://github.com/microsoft/vcpkg.git C:/vcpkg-supertux
+            & cmd /c "C:\vcpkg-supertux\bootstrap-vcpkg.bat"
+          }
+          if ("${{ steps.cache-vcpkg.outputs.cache-hit }}" -ne "true") {
+            & C:/vcpkg-supertux/vcpkg.exe install `
+              curl:x64-windows `
+              glew:x64-windows `
+              libogg:x64-windows `
+              libvorbis:x64-windows `
+              openal-soft:x64-windows `
+              sdl3:x64-windows `
+              "sdl3-image[jpeg,png]:x64-windows" `
+              "sdl3-ttf[harfbuzz]:x64-windows" `
+              glm:x64-windows `
+              zlib:x64-windows `
+              fmt:x64-windows `
+              physfs:x64-windows `
+              libraqm:x64-windows `
+              --recurse freetype:x64-windows
+          }
+
+      - name: Ensure NSIS is installed for .exe Installer generation
+        shell: pwsh
+        run: |
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+          }
+          $nsisPath = "C:\Program Files (x86)\NSIS"
+          if (Test-Path $nsisPath) {
+            echo "$nsisPath" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Download standalone cloudflared.exe (Windows amd64)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$Env:GITHUB_WORKSPACE/bundled_tools" | Out-Null
+          Invoke-WebRequest `
+            -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" `
+            -OutFile "$Env:GITHUB_WORKSPACE/bundled_tools/cloudflared.exe"
+          & "$Env:GITHUB_WORKSPACE/bundled_tools/cloudflared.exe" --version
+
+      - name: Configure & Build SuperTux (Windows x64)
+        shell: pwsh
+        run: |
+          $gitHash = (& git rev-parse --short HEAD)
+          $gitBranch = if ($Env:GITHUB_HEAD_REF) { $Env:GITHUB_HEAD_REF } else { $Env:GITHUB_REF_NAME }
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          Set-Location build
+
+          cmake .. -A x64 `
+            -DGIT_HASH="$gitHash" `
+            -DGIT_BRANCH="$gitBranch" `
+            -DENABLE_DISCORD=ON `
+            -DVCPKG_MANIFEST_MODE=OFF `
+            -DCMAKE_TOOLCHAIN_FILE="C:/vcpkg-supertux/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET="x64-windows" `
+            -DHAVE_SDL=true `
+            -DPACKAGE_VCREDIST=true `
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+            -DCLOUDFLARED_BINARY_PATH="$Env:GITHUB_WORKSPACE/bundled_tools/cloudflared.exe" `
+            -DCMAKE_POLICY_VERSION_MINIMUM="3.5"
+
+          cmake --build . --config RelWithDebInfo --parallel
+
+      - name: Package Windows .msi and .exe Installers
+        shell: pwsh
+        working-directory: build
+        run: |
+          New-Item -ItemType Directory -Force -Path upload-msi | Out-Null
+          New-Item -ItemType Directory -Force -Path upload-exe | Out-Null
+
+          # 1) Build .msi Installer via WiX
+          cpack -G WIX -C RelWithDebInfo
+          Move-Item -Force *.msi upload-msi/
+
+          # 2) Build Setup .exe Installer via NSIS (with bundled cloudflared.exe)
+          cpack -G NSIS -C RelWithDebInfo
+          if ($LASTEXITCODE -eq 0 -and (Get-ChildItem -Filter "*.exe" -ErrorAction SilentlyContinue)) {
+            Move-Item -Force *.exe upload-exe/
+          } else {
+            # Fallback self-contained portable folder + supertux2.exe if NSIS template varies
+            cmake --install . --config RelWithDebInfo --prefix ".\upload-exe\SuperTux-win64"
+          }
+
+          Get-ChildItem upload-msi/
+          Get-ChildItem upload-exe/
+
+      - name: Upload Windows .msi Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperTux-Windows-x64-MSI
+          path: build/upload-msi/*.msi
+          if-no-files-found: error
+
+      - name: Upload Windows .exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperTux-Windows-x64-EXE
+          path: build/upload-exe/**
+          if-no-files-found: error
+
+  # ==========================================================================
+  # 3. macOS: .dmg App Bundle (with bundled cloudflared)
+  # ==========================================================================
+  macos-packages:
+    name: macOS (.dmg - ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    runs-on: macos-15
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-binary-cache,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-binary-cache
+          key: vcpkg-macos-${{ matrix.arch }}-${{ hashFiles('.github/workflows/build-packages.yml') }}
+          restore-keys: |
+            vcpkg-macos-${{ matrix.arch }}-
+
+      - name: Install macOS dependencies via vcpkg
+        env:
+          BUILD_ARCH: ${{ matrix.arch }}
+        run: |
+          if [ "$BUILD_ARCH" = "x86_64" ]; then
+            export VCPKG_TRIPLET=x64-osx
+          else
+            export VCPKG_TRIPLET=arm64-osx
+          fi
+          echo "VCPKG_TRIPLET=$VCPKG_TRIPLET" >> $GITHUB_ENV
+
+          mkdir -p "$GITHUB_WORKSPACE/vcpkg-binary-cache"
+          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          cd "$VCPKG_ROOT"
+          ./bootstrap-vcpkg.sh
+
+          ./vcpkg install --classic --triplet="$VCPKG_TRIPLET" \
+            fmt glew libogg libvorbis libraqm freetype physfs glm \
+            libpng zlib sdl3 "sdl3-image[jpeg,png]" sdl3-ttf curl openal-soft
+
+      - name: Save vcpkg binary cache
+        if: ${{ always() && steps.vcpkg-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-binary-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+      - name: Download standalone cloudflared (macOS ${{ matrix.arch }})
+        env:
+          BUILD_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/bundled_tools"
+          if [ "$BUILD_ARCH" = "x86_64" ]; then
+            CF_ARCHIVE="cloudflared-darwin-amd64.tgz"
+          else
+            CF_ARCHIVE="cloudflared-darwin-arm64.tgz"
+          fi
+          curl -fSL -o "/tmp/$CF_ARCHIVE" \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/$CF_ARCHIVE"
+          tar -xzf "/tmp/$CF_ARCHIVE" -C "$GITHUB_WORKSPACE/bundled_tools"
+          chmod +x "$GITHUB_WORKSPACE/bundled_tools/cloudflared"
+
+      - name: Configure, Build & Package macOS .dmg
+        env:
+          BUILD_ARCH: ${{ matrix.arch }}
+        run: |
+          GIT_HASH="$(git rev-parse --short HEAD)"
+          GIT_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          mkdir -p build
+          cd build
+
+          EXTRA_OSX_FLAGS=""
+          if [ "$BUILD_ARCH" = "x86_64" ]; then
+            EXTRA_OSX_FLAGS="-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"
+          fi
+
+          CC=clang CXX=clang++ cmake .. \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="$BUILD_ARCH" \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
+            $EXTRA_OSX_FLAGS \
+            -DGIT_HASH="$GIT_HASH" \
+            -DGIT_BRANCH="$GIT_BRANCH" \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DINSTALL_SUBDIR_BIN=bin \
+            -DINSTALL_SUBDIR_SHARE=share/supertux2 \
+            -DCLOUDFLARED_BINARY_PATH="$GITHUB_WORKSPACE/bundled_tools/cloudflared" \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+          make -j"$(sysctl -n hw.ncpu)"
+          cpack -G Bundle
+          mkdir -p upload
+          mv ./*.dmg upload/
+          ls -lh upload/
+
+      - name: Upload macOS .dmg Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperTux-macOS-${{ matrix.arch }}-DMG
+          path: build/upload/*.dmg
+          if-no-files-found: error
+
+  # ==========================================================================
+  # 4. Linux Flatpak: .flatpak Bundle (with bundled /app/bin/cloudflared)
+  # ==========================================================================
+  flatpak-package:
+    name: Linux (.flatpak Bundle)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Generate Flatpak manifests (with cloudflared module)
+        run: |
+          sh mk/flatpak/gen_flatpaks.sh
+
+      - name: Build Flatpak Bundle (Nightly / Branch)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: SuperTuxNightly.flatpak
+          manifest-path: org.supertux.SuperTuxNightly.yml
+          cache-key: flatpak-builder-nightly-${{ github.sha }}
+
+      - name: Build Flatpak Bundle (Release Tag)
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: SuperTux.flatpak
+          manifest-path: org.supertux.SuperTux.yml
+          cache-key: flatpak-builder-release-${{ github.sha }}
+
+      - name: Upload Linux .flatpak Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperTux-Linux-x86_64-Flatpak
+          path: "*.flatpak"
+          if-no-files-found: warn
+
+  # ==========================================================================
+  # 5. Publish GitHub Release Assets automatically when pushing a Git Tag
+  # ==========================================================================
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux-packages, windows-packages, macos-packages, flatpak-package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload DMG, AppImage, Deb, Flatpak, EXE & MSI to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/*.dmg
+            release-assets/*.AppImage
+            release-assets/*.deb
+            release-assets/*.flatpak
+            release-assets/*.exe
+            release-assets/*.msi
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -84,6 +84,8 @@ KeyboardMenu::KeyboardMenu(InputManager& input_manager, int player_id) :
   add_controlfield(static_cast<int>(Control::PEEK_RIGHT), _("Peek Right"));
   add_controlfield(static_cast<int>(Control::PEEK_UP),    _("Peek Up"));
   add_controlfield(static_cast<int>(Control::PEEK_DOWN),  _("Peek Down"));
+  add_controlfield(static_cast<int>(Control::LEASH_REEL), _("Reel In Leash"));
+  add_controlfield(static_cast<int>(Control::CUSTOM_CHECKPOINT), _("Place Checkpoint"));
 
   if (m_player_id == 0)
   {

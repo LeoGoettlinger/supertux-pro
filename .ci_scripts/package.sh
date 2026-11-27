@@ -12,6 +12,7 @@ if [ "$SOURCE" = "ON" ]; then
 fi
 
 if ([ "$OS_NAME" = "ubuntu-26.04" ]) && [ "$PACKAGE" = "ON" ]; then
+    cpack -G DEB || true
     ../.ci_scripts/build_appimage.sh
     # extract built appimages for uploading
     mv ~/out/* .
@@ -23,5 +24,6 @@ if ([ "$OS_NAME" = "ubuntu-26.04" ]) && [ "$PACKAGE" = "ON" ]; then
     done
 fi
 
-mkdir upload
-mv SuperTux* upload/
+mkdir -p upload
+mv SuperTux* upload/ || true
+mv *.deb upload/ || true
