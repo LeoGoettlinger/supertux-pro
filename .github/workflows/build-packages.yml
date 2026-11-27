@@ -68,7 +68,8 @@ jobs:
       - name: Configure & Build SuperTux
         run: |
           GIT_HASH="$(git rev-parse --short HEAD)"
-          GIT_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          RAW_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          GIT_BRANCH="${RAW_BRANCH//\//-}"
           mkdir -p build
           cd build
           cmake .. \
@@ -129,32 +130,40 @@ jobs:
         id: cache-vcpkg
         uses: actions/cache@v4
         with:
-          path: C:/vcpkg-supertux/installed
-          key: win-x64-vcpkg-${{ hashFiles('.github/workflows/build-packages.yml') }}
+          path: ${{ github.workspace }}/vcpkg/installed
+          key: win-x64-vcpkg-v2
 
       - name: Install Windows dependencies via vcpkg
+        if: steps.cache-vcpkg.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          if (!(Test-Path "C:/vcpkg-supertux/vcpkg.exe")) {
-            git clone https://github.com/microsoft/vcpkg.git C:/vcpkg-supertux
-            & cmd /c "C:\vcpkg-supertux\bootstrap-vcpkg.bat"
-          }
-          if ("${{ steps.cache-vcpkg.outputs.cache-hit }}" -ne "true") {
-            & C:/vcpkg-supertux/vcpkg.exe install `
-              curl:x64-windows `
-              glew:x64-windows `
-              libogg:x64-windows `
-              libvorbis:x64-windows `
-              openal-soft:x64-windows `
-              sdl3:x64-windows `
-              "sdl3-image[jpeg,png]:x64-windows" `
-              "sdl3-ttf[harfbuzz]:x64-windows" `
-              glm:x64-windows `
-              zlib:x64-windows `
-              fmt:x64-windows `
-              physfs:x64-windows `
-              libraqm:x64-windows `
-              --recurse freetype:x64-windows
+          & git clone https://github.com/microsoft/vcpkg.git vcpkg
+          cd vcpkg
+          & cmd /c bootstrap-vcpkg.bat
+
+          cd C:/
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe integrate install
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install curl:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install glew:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install libogg:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install libvorbis:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install openal-soft:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install sdl3:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install "sdl3-image[jpeg,png]:x64-windows"
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install "sdl3-ttf[harfbuzz]:x64-windows"
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install glm:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install zlib:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install fmt:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install physfs:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install libraqm:x64-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install --recurse freetype:x64-windows
+
+      - name: Bootstrap vcpkg toolchain if restored from cache
+        if: steps.cache-vcpkg.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$Env:GITHUB_WORKSPACE/vcpkg/scripts/buildsystems/vcpkg.cmake")) {
+            & git clone https://github.com/microsoft/vcpkg.git vcpkg
           }
 
       - name: Ensure NSIS is installed for .exe Installer generation
@@ -181,16 +190,17 @@ jobs:
         shell: pwsh
         run: |
           $gitHash = (& git rev-parse --short HEAD)
-          $gitBranch = if ($Env:GITHUB_HEAD_REF) { $Env:GITHUB_HEAD_REF } else { $Env:GITHUB_REF_NAME }
+          $rawBranch = if ($Env:GITHUB_HEAD_REF) { $Env:GITHUB_HEAD_REF } else { $Env:GITHUB_REF_NAME }
+          $gitBranch = $rawBranch -replace '[/\\:]', '-'
           New-Item -ItemType Directory -Force -Path build | Out-Null
           Set-Location build
 
-          cmake .. -A x64 `
+          cmake .. -G "Visual Studio 18 2026" -A x64 `
             -DGIT_HASH="$gitHash" `
             -DGIT_BRANCH="$gitBranch" `
             -DENABLE_DISCORD=ON `
             -DVCPKG_MANIFEST_MODE=OFF `
-            -DCMAKE_TOOLCHAIN_FILE="C:/vcpkg-supertux/scripts/buildsystems/vcpkg.cmake" `
+            -DCMAKE_TOOLCHAIN_FILE="$Env:GITHUB_WORKSPACE/vcpkg/scripts/buildsystems/vcpkg.cmake" `
             -DVCPKG_TARGET_TRIPLET="x64-windows" `
             -DHAVE_SDL=true `
             -DPACKAGE_VCREDIST=true `
@@ -209,6 +219,12 @@ jobs:
 
           # 1) Build .msi Installer via WiX
           cpack -G WIX -C RelWithDebInfo
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path "./_CPack_Packages/win64/WIX/wix.log") {
+              Get-Content "./_CPack_Packages/win64/WIX/wix.log" -Tail 100
+            }
+            exit 1
+          }
           Move-Item -Force *.msi upload-msi/
 
           # 2) Build Setup .exe Installer via NSIS (with bundled cloudflared.exe)
@@ -261,7 +277,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/vcpkg-binary-cache
-          key: vcpkg-macos-${{ matrix.arch }}-${{ hashFiles('.github/workflows/build-packages.yml') }}
+          key: vcpkg-macos-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             vcpkg-macos-${{ matrix.arch }}-
 
@@ -312,7 +328,8 @@ jobs:
           BUILD_ARCH: ${{ matrix.arch }}
         run: |
           GIT_HASH="$(git rev-parse --short HEAD)"
-          GIT_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          RAW_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          GIT_BRANCH="${RAW_BRANCH//\//-}"
           mkdir -p build
           cd build
 
@@ -336,6 +353,7 @@ jobs:
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 
           make -j"$(sysctl -n hw.ncpu)"
+          make install DESTDIR="/tmp/supertux"
           cpack -G Bundle
           mkdir -p upload
           mv ./*.dmg upload/

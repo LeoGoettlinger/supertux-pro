@@ -40,9 +40,9 @@
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
-#  include <windows.h>
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
+#  include <windows.h>
 #else
 #  include <arpa/inet.h>
 #  include <errno.h>
@@ -684,6 +684,13 @@ CloudflaredProcess::worker_run(uint16_t local_http_port, std::string exe_dir_hin
   }
 
   CloseHandle(pi.hThread);
+  HANDLE proc_copy = nullptr;
+  if (!DuplicateHandle(GetCurrentProcess(), pi.hProcess,
+                       GetCurrentProcess(), &proc_copy,
+                       0, FALSE, DUPLICATE_SAME_ACCESS))
+  {
+    proc_copy = nullptr;
+  }
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_process_handle = pi.hProcess;
@@ -715,14 +722,20 @@ CloudflaredProcess::worker_run(uint16_t local_http_port, std::string exe_dir_hin
           accumulated.erase(0, 8192);
       }
     }
-    else
+    else if (proc_copy != nullptr)
     {
-      DWORD wait_res = WaitForSingleObject(pi.hProcess, 50);
+      DWORD wait_res = WaitForSingleObject(proc_copy, 50);
       if (wait_res == WAIT_OBJECT_0)
         break;
     }
+    else
+    {
+      Sleep(50);
+    }
   }
 
+  if (proc_copy != nullptr)
+    CloseHandle(proc_copy);
   CloseHandle(read_pipe);
   {
     std::lock_guard<std::mutex> lock(m_mutex);
