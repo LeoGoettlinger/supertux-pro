@@ -163,7 +163,12 @@ jobs:
         shell: pwsh
         run: |
           if (!(Test-Path "$Env:GITHUB_WORKSPACE/vcpkg/scripts/buildsystems/vcpkg.cmake")) {
-            & git clone https://github.com/microsoft/vcpkg.git vcpkg
+            Move-Item "$Env:GITHUB_WORKSPACE/vcpkg/installed" "$Env:RUNNER_TEMP/vcpkg-installed-cached"
+            Remove-Item -Recurse -Force "$Env:GITHUB_WORKSPACE/vcpkg" -ErrorAction SilentlyContinue
+            & git clone https://github.com/microsoft/vcpkg.git "$Env:GITHUB_WORKSPACE/vcpkg"
+            Move-Item "$Env:RUNNER_TEMP/vcpkg-installed-cached" "$Env:GITHUB_WORKSPACE/vcpkg/installed"
+            Set-Location "$Env:GITHUB_WORKSPACE/vcpkg"
+            & cmd /c bootstrap-vcpkg.bat
           }
 
       - name: Ensure NSIS is installed for .exe Installer generation
