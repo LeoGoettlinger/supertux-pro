@@ -60,6 +60,7 @@ public:
   {
     int player_id = -1;
     std::string nickname;
+    int ping_ms = 0;
   };
 
   struct PeerSlot final
@@ -67,6 +68,7 @@ public:
     bool active = false;
     int player_id = -1;
     std::string nickname{};
+    int ping_ms = 0;
     float last_heard = 0.0f;
     uint32_t last_input_seq = 0;
     uint32_t input_mask = 0;
@@ -77,6 +79,7 @@ public:
       active = false;
       player_id = -1;
       nickname.clear();
+      ping_ms = 0;
       last_heard = 0.0f;
       last_input_seq = 0;
       input_mask = 0;
@@ -88,8 +91,10 @@ public:
   {
     bool present = false;
     int player_id = 0;
+    std::string nickname{};
     Vector pos{0.0f, 0.0f};
     Vector velocity{0.0f, 0.0f};
+    float snapshot_age = 0.0f;
     BonusType bonus = BONUS_NONE;
     BonusType pocket = BONUS_NONE;
     bool dead = false;
@@ -164,6 +169,12 @@ public:
 
   /** Returns the 4-digit PIN that a joining client sees while waiting for Host approval. */
   std::string get_client_4digit_pin() const { return m_http_client.get_4digit_pin(); }
+
+  /** Returns live measured client RTT in milliseconds (or average peer RTT on Host). */
+  int get_ping_ms() const;
+
+  /** Monotonic state revision incremented whenever tunnel status, pending PINs, or peer list changes (for live UI auto-refresh). */
+  uint32_t get_ui_revision() const { return m_ui_revision; }
 
   inline const std::string& get_status_message() const { return m_status_message; }
 
@@ -259,6 +270,9 @@ private:
 
   float m_state_send_timer;
   float m_input_send_timer;
+  int m_last_pending_join_count;
+  std::string m_last_observed_slug;
+  uint32_t m_ui_revision;
 
   std::string m_current_levelfile;
   std::string m_current_worldmapfile;

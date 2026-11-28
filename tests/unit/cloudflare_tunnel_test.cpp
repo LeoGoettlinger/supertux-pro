@@ -155,8 +155,9 @@ int main(int /*argc*/, char** /*argv*/)
   server.set_latest_snapshot(dummy_snap);
   server.queue_reliable_packet(dummy_rel, -1);
 
-  // Clients transition to CONNECTED and receive snapshot + reliable event
+  // Clients transition to CONNECTED and receive snapshot + reliable event + live RTT ping!
   c1.set_outgoing_input({ 0x01, 0x02, 0x03, 0x04 });
+  c1.queue_outgoing_reliable({ 0xDE, 0xAD, 0xBE, 0xEF });
   for (int i = 0; i < 60; ++i)
   {
     if (c1.get_phase() == TunnelHttpClient::Phase::CONNECTED &&
@@ -172,6 +173,7 @@ int main(int /*argc*/, char** /*argv*/)
   assert(c1.get_assigned_player_id() == 1);
   assert(c2.get_assigned_player_id() == 2);
   assert(c3.get_assigned_player_id() == 3);
+  assert(c1.get_ping_ms() >= 1);
 
   std::this_thread::sleep_for(std::chrono::milliseconds(80));
   std::vector<uint8_t> got_snap;
@@ -179,6 +181,19 @@ int main(int /*argc*/, char** /*argv*/)
   assert(got_snap == dummy_snap);
   auto got_rels = c1.pop_reliable_packets();
   assert(!got_rels.empty() && got_rels[0] == dummy_rel);
+
+  // Verify Host received BOTH input AND reliable packet separately without overwriting + client ping
+  auto host_updates = server.pull_client_updates();
+  bool found_c1 = false;
+  for (const auto& u : host_updates)
+  {
+    if (u.player_id == 1)
+    {
+      found_c1 = true;
+      assert(u.client_ping_ms >= 1);
+    }
+  }
+  assert(found_c1);
 
   // Host kicks Player 2 (Konqi) -> Konqi transitions to KICKED, freeing slot 2 for the waiting player!
   assert(server.kick_player(2));

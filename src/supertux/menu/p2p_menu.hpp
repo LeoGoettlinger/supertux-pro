@@ -27,6 +27,7 @@ public:
   ~P2PMenu() override;
 
   void menu_action(MenuItem& item) override;
+  void process_action(const MenuAction& action) override;
   void refresh() override;
 
 private:
@@ -41,6 +42,7 @@ private:
     MNID_OPEN_HOST_ADMIN,
     MNID_OPEN_LEASH_SETTINGS,
     MNID_JOIN_SLUG_INPUT,
+    MNID_PASTE_AND_CONNECT,
     MNID_JOIN_CONNECT,
     MNID_REFRESH_STATUS,
     MNID_DISCONNECT,
@@ -50,6 +52,7 @@ private:
 
   std::string m_join_slug_input;
   std::string m_host_pin_input;
+  uint32_t m_seen_ui_revision;
 
 private:
   P2PMenu(const P2PMenu&) = delete;
@@ -68,6 +71,7 @@ public:
   ~HostAdminMenu() override = default;
 
   void menu_action(MenuItem& item) override;
+  void process_action(const MenuAction& action) override;
   void refresh() override;
 
 private:
@@ -84,6 +88,7 @@ private:
   };
 
   std::string m_pin_input;
+  uint32_t m_seen_ui_revision;
 
 private:
   HostAdminMenu(const HostAdminMenu&) = delete;

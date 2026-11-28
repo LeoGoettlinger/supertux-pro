@@ -276,6 +276,9 @@ NetworkManager::NetworkManager() :
   m_received_event_ids(),
   m_state_send_timer(0.0f),
   m_input_send_timer(0.0f),
+  m_last_pending_join_count(0),
+  m_last_observed_slug(),
+  m_ui_revision(1),
   m_current_levelfile(),
   m_current_worldmapfile(),
   m_any_retracting(false),
@@ -423,6 +426,7 @@ NetworkManager::approve_join_pin(const std::string& pin_4digit, std::string* out
     SoundManager::current()->play("sounds/savebell2.wav");
 
   m_status_message = slot.nickname + _(" approved & connected (Player ") + std::to_string(pid + 1) + ")!";
+  ++m_ui_revision;
   if (out_approved_nick)
     *out_approved_nick = slot.nickname;
 
@@ -485,6 +489,7 @@ NetworkManager::host_kick_player(int target_player_id)
     if (GameSession::current())
       GameSession::current()->on_player_removed(target_player_id);
     m_status_message = _("Kicked ") + kicked_name;
+    ++m_ui_revision;
     ok = true;
   }
   return ok;
@@ -498,9 +503,32 @@ NetworkManager::get_connected_peers() const
   {
     const auto& slot = m_peers[static_cast<size_t>(i)];
     if (slot.active)
-      out.push_back(PeerInfo{ slot.player_id, slot.nickname });
+      out.push_back(PeerInfo{ slot.player_id, slot.nickname, slot.ping_ms });
   }
   return out;
+}
+
+int
+NetworkManager::get_ping_ms() const
+{
+  if (m_role == Role::CLIENT)
+    return m_http_client.get_ping_ms();
+
+  if (m_role == Role::HOST)
+  {
+    int sum = 0;
+    int cnt = 0;
+    for (int i = 1; i < MAX_ONLINE_PLAYERS; ++i)
+    {
+      if (m_peers[static_cast<size_t>(i)].active && m_peers[static_cast<size_t>(i)].ping_ms > 0)
+      {
+        sum += m_peers[static_cast<size_t>(i)].ping_ms;
+        ++cnt;
+      }
+    }
+    return (cnt > 0) ? (sum / cnt) : 0;
+  }
+  return 0;
 }
 
 int
@@ -561,6 +589,9 @@ NetworkManager::disconnect(const std::string& reason)
   for (auto& st : m_remote_states)
     st = RemotePlayerState{};
   m_received_event_ids.clear();
+  m_last_pending_join_count = 0;
+  m_last_observed_slug.clear();
+  ++m_ui_revision;
 
   m_status_message = reason.empty() ? _("Offline") : reason;
 }
@@ -604,15 +635,40 @@ NetworkManager::update(float dt_sec)
     if (cf_status == CloudflaredProcess::Status::READY)
     {
       m_state = ConnectionState::HOSTING;
+      std::string cur_slug = m_cloudflared.get_slug();
+      if (cur_slug != m_last_observed_slug)
+      {
+        m_last_observed_slug = cur_slug;
+        ++m_ui_revision;
+      }
+
       int pending = get_pending_join_count();
+      if (pending != m_last_pending_join_count)
+      {
+        if (pending > m_last_pending_join_count && SoundManager::current())
+          SoundManager::current()->play("sounds/coin.wav");
+        m_last_pending_join_count = pending;
+        ++m_ui_revision;
+      }
+
       if (pending > 0)
-        m_status_message = _("Code: ") + m_cloudflared.get_slug() + _("  |  ") + std::to_string(pending) + _(" Join Request(s) waiting for 4-digit PIN!");
+        m_status_message = _("Code: ") + cur_slug + _("  |  ") + std::to_string(pending) + _(" Join Request(s) waiting for 4-digit PIN!");
       else
-        m_status_message = _("Hosting! Share Tunnel Code: ") + m_cloudflared.get_slug();
+        m_status_message = _("Hosting! Share Tunnel Code: ") + cur_slug;
     }
     else if (cf_status == CloudflaredProcess::Status::FAILED)
     {
+      if (m_state != ConnectionState::HOSTING)
+        ++m_ui_revision;
       m_state = ConnectionState::HOSTING;
+      int pending = get_pending_join_count();
+      if (pending != m_last_pending_join_count)
+      {
+        if (pending > m_last_pending_join_count && SoundManager::current())
+          SoundManager::current()->play("sounds/coin.wav");
+        m_last_pending_join_count = pending;
+        ++m_ui_revision;
+      }
       m_status_message = m_cloudflared.get_error_message() + " (Local fallback: 127.0.0.1:" + std::to_string(m_http_server.get_bound_port()) + ")";
     }
 
@@ -621,7 +677,7 @@ NetworkManager::update(float dt_sec)
     m_state_send_timer -= dt_sec;
     if (m_state_send_timer <= 0.0f)
     {
-      m_state_send_timer = 1.0f / 40.0f;
+      m_state_send_timer = 1.0f / 60.0f;
       m_http_server.set_latest_snapshot(build_host_snapshot_packet());
     }
   }
@@ -968,6 +1024,7 @@ NetworkManager::apply_snapshot_bytes(const std::vector<uint8_t>& bytes)
     for (uint8_t i = 0; i < pcount; ++i)
     {
       uint8_t pid = r.read_u8();
+      std::string p_nick = r.read_str();
       float px = r.read_f32();
       float py = r.read_f32();
       float vx = r.read_f32();
@@ -984,8 +1041,10 @@ NetworkManager::apply_snapshot_bytes(const std::vector<uint8_t>& bytes)
         auto& st = m_remote_states[pid];
         st.present = true;
         st.player_id = static_cast<int>(pid);
+        st.nickname = p_nick;
         st.pos = Vector(px, py);
         st.velocity = Vector(vx, vy);
+        st.snapshot_age = 0.0f;
         st.bonus = static_cast<BonusType>(bonus);
         st.pocket = static_cast<BonusType>(pocket);
         st.dead = (pflags & 0x01U) != 0;
@@ -1326,10 +1385,12 @@ NetworkManager::apply_client_player_states(Sector& sector, float dt_sec)
     }
   }
 
-  for (const auto& st : m_remote_states)
+  for (auto& st : m_remote_states)
   {
     if (!st.present)
       continue;
+
+    st.snapshot_age = std::min(st.snapshot_age + dt_sec, 0.12f);
 
     ensure_player_exists(sector, st.player_id);
     Player* p = find_player_by_id(sector, st.player_id);
@@ -1351,16 +1412,18 @@ NetworkManager::apply_client_player_states(Sector& sector, float dt_sec)
       }
       else if (p->is_alive())
       {
-        Vector diff = st.pos - p->get_pos();
+        Vector target_pos = st.pos + st.velocity * std::min(st.snapshot_age, 0.04f);
+        Vector diff = target_pos - p->get_pos();
         float err = glm::length(diff);
-        if (err > 96.0f)
+        if (err > 110.0f)
         {
           p->set_pos(st.pos);
           p->set_velocity(st.velocity.x, st.velocity.y);
         }
-        else if (err > 8.0f)
+        else if (err > 10.0f)
         {
-          float blend = std::min(1.0f, dt_sec * 12.0f);
+          // Smooth exponential reconciliation without frame-rate dependent jitter
+          float blend = 1.0f - std::exp(-14.0f * dt_sec);
           p->set_pos(p->get_pos() + diff * blend);
           if (m_any_retracting || (g_config && g_config->multiplayer_leash_enabled))
           {
@@ -1380,17 +1443,18 @@ NetworkManager::apply_client_player_states(Sector& sector, float dt_sec)
       else if ((st.dead || st.dying) && p->is_alive())
         p->kill(true);
 
-      Vector diff = st.pos - p->get_pos();
+      // Dead-reckoning target along velocity over snapshot_age (clamped to 80 ms) + exponential smoothing
+      Vector extrapolated = st.pos + st.velocity * std::min(st.snapshot_age, 0.08f);
+      Vector diff = extrapolated - p->get_pos();
       float dist = glm::length(diff);
-      if (dist > 128.0f)
+      if (dist > 140.0f)
       {
         p->set_pos(st.pos);
       }
       else
       {
-        Vector predicted = st.pos + st.velocity * std::min(dt_sec, 0.05f);
-        float alpha = std::min(1.0f, dt_sec * 18.0f);
-        p->set_pos(p->get_pos() * (1.0f - alpha) + predicted * alpha);
+        float alpha = 1.0f - std::exp(-22.0f * dt_sec);
+        p->set_pos(p->get_pos() + diff * alpha);
       }
       p->set_velocity(st.velocity.x, st.velocity.y);
       p->set_dir(st.dir >= 0);
@@ -1964,26 +2028,37 @@ NetworkManager::draw_sector_overlay(DrawingContext& context)
     }
   }
 
-  // 3. Draw player tags above Online Multiplayer players
+  // 3. Draw player tags (with real nicknames on BOTH Host and Clients!) above Online Multiplayer players
   if (is_active() && Resources::small_font)
   {
+    const std::string local_nick = (g_config && !g_config->p2p_nickname.empty()) ? g_config->p2p_nickname : "";
     for (Player* p : sector->get_players())
     {
       if (!p || !p->is_alive())
         continue;
-      std::string tag = "P" + std::to_string(p->get_id() + 1);
-      if (m_role == Role::HOST && p->get_id() >= 1 && p->get_id() < MAX_ONLINE_PLAYERS &&
-          m_peers[static_cast<size_t>(p->get_id())].active)
+      const int pid = p->get_id();
+      std::string nick;
+      if (m_role == Role::HOST)
       {
-        tag += " (" + m_peers[static_cast<size_t>(p->get_id())].nickname + ")";
+        if (pid == 0)
+          nick = local_nick.empty() ? "Host" : local_nick;
+        else if (pid >= 1 && pid < MAX_ONLINE_PLAYERS && m_peers[static_cast<size_t>(pid)].active)
+          nick = m_peers[static_cast<size_t>(pid)].nickname;
       }
-      else if (p->get_id() == m_local_player_id)
+      else if (m_role == Role::CLIENT && pid >= 0 && pid < MAX_ONLINE_PLAYERS && m_remote_states[static_cast<size_t>(pid)].present)
       {
-        tag += _(" (You)");
+        nick = m_remote_states[static_cast<size_t>(pid)].nickname;
       }
+
+      std::string tag = "P" + std::to_string(pid + 1);
+      if (!nick.empty())
+        tag += " (" + nick + ")";
+      if (pid == m_local_player_id)
+        tag += _(" [You]");
+
       Vector head = Vector(p->get_bbox().get_middle().x, p->get_bbox().get_top() - 16.0f);
       canvas.draw_text(Resources::small_font, tag, head, ALIGN_CENTER, LAYER_OBJECTS + 3,
-                       p->get_id() == m_local_player_id ? Color(0.5f, 1.0f, 0.6f, 0.9f) : Color(0.6f, 0.85f, 1.0f, 0.9f));
+                       pid == m_local_player_id ? Color(0.5f, 1.0f, 0.6f, 0.92f) : Color(0.6f, 0.85f, 1.0f, 0.92f));
     }
   }
 }
@@ -2005,11 +2080,15 @@ NetworkManager::draw_hud(DrawingContext& context)
   Canvas& canvas = context.color();
   std::ostringstream line;
 
+  const int ping_ms = get_ping_ms();
+
   if (m_role == Role::HOST)
   {
     std::string slug = get_tunnel_slug();
     line << "Online Host [Code: " << (slug.empty() ? "starting..." : slug) << "] "
          << get_connected_player_count() << "/" << MAX_ONLINE_PLAYERS << "P";
+    if (ping_ms > 0)
+      line << "  |  Avg Ping: " << ping_ms << "ms";
     int pending = get_pending_join_count();
     if (pending > 0)
       line << "  |  [" << pending << " JOIN PIN WAITING!]";
@@ -2017,8 +2096,12 @@ NetworkManager::draw_hud(DrawingContext& context)
   else if (m_role == Role::CLIENT)
   {
     if (m_state == ConnectionState::CONNECTED)
+    {
       line << "Online Connected (P" << (m_local_player_id + 1) << ") "
            << get_connected_player_count() << "/" << MAX_ONLINE_PLAYERS << "P";
+      if (ping_ms > 0)
+        line << "  |  Ping: " << ping_ms << "ms";
+    }
     else
       line << m_status_message;
   }

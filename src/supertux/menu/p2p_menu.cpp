@@ -65,13 +65,33 @@ int closest_leash_preset(float len)
 
 P2PMenu::P2PMenu() :
   m_join_slug_input(g_config ? g_config->p2p_last_room_code : ""),
-  m_host_pin_input("")
+  m_host_pin_input(""),
+  m_seen_ui_revision(0)
 {
   rebuild_menu();
 }
 
 P2PMenu::~P2PMenu()
 {
+}
+
+void
+P2PMenu::process_action(const MenuAction& action)
+{
+  if (NetworkManager* net = NetworkManager::current())
+  {
+    const uint32_t rev = net->get_ui_revision();
+    if (rev != m_seen_ui_revision)
+    {
+      int prev_id = -1;
+      if (get_active_item() >= 0 && static_cast<size_t>(get_active_item()) < m_items.size())
+        prev_id = get_active_item_id();
+      rebuild_menu();
+      if (prev_id > 0)
+        set_active_item_id(prev_id);
+    }
+  }
+  Menu::process_action(action);
 }
 
 void
@@ -97,6 +117,7 @@ P2PMenu::rebuild_menu()
     return;
   }
 
+  m_seen_ui_revision = net->get_ui_revision();
   add_inactive(net->get_status_message());
 
   if (net->is_host())
@@ -138,7 +159,11 @@ P2PMenu::rebuild_menu()
     }
     else
     {
-      add_inactive(_("Connected to Host! Rules & Leash settings are controlled by the Host."));
+      int ping = net->get_ping_ms();
+      std::string info = _("Connected to Host! Rules & Leash settings are controlled by the Host.");
+      if (ping > 0)
+        info += "  [Ping: " + std::to_string(ping) + " ms]";
+      add_inactive(info);
     }
     add_entry(MNID_DISCONNECT, _("Disconnect from Online Session"));
   }
@@ -157,6 +182,9 @@ P2PMenu::rebuild_menu()
 
     add_textfield(_("Connect Code (<slug>)"), &m_join_slug_input, MNID_JOIN_SLUG_INPUT)
       .set_help(_("Enter ONLY the <slug> part of https://<slug>.trycloudflare.com (e.g. myapp123)"));
+
+    add_entry(MNID_PASTE_AND_CONNECT, _("Paste Code from Clipboard & Connect"))
+      .set_help(_("Pastes a copied TryCloudflare code or URL straight from your clipboard and connects immediately"));
 
     add_entry(MNID_JOIN_CONNECT, _("Connect & Get 4-Digit Code"))
       .set_help(_("Connects to https://<slug>.trycloudflare.com and shows you a 4-digit code for the Host"));
@@ -240,6 +268,26 @@ P2PMenu::menu_action(MenuItem& item)
       MenuManager::instance().push_menu(std::make_unique<LeashSettingsMenu>());
       break;
 
+    case MNID_PASTE_AND_CONNECT:
+    {
+      char* clip = SDL_GetClipboardText();
+      if (clip && clip[0] != '\0')
+      {
+        m_join_slug_input = CloudflareTunnelHelper::normalize_slug(clip);
+        SDL_free(clip);
+        if (!net->connect_by_slug(m_join_slug_input))
+          Dialog::show_message(net->get_status_message());
+      }
+      else
+      {
+        if (clip)
+          SDL_free(clip);
+        Dialog::show_message(_("Clipboard is empty. Copy the Host's tunnel code first!"));
+      }
+      rebuild_menu();
+      break;
+    }
+
     case MNID_JOIN_CONNECT:
       if (!net->connect_by_slug(m_join_slug_input))
       {
@@ -276,9 +324,29 @@ P2PMenu::menu_action(MenuItem& item)
 // ============================================================================
 
 HostAdminMenu::HostAdminMenu() :
-  m_pin_input("")
+  m_pin_input(""),
+  m_seen_ui_revision(0)
 {
   rebuild_menu();
+}
+
+void
+HostAdminMenu::process_action(const MenuAction& action)
+{
+  if (NetworkManager* net = NetworkManager::current())
+  {
+    const uint32_t rev = net->get_ui_revision();
+    if (rev != m_seen_ui_revision)
+    {
+      int prev_id = -1;
+      if (get_active_item() >= 0 && static_cast<size_t>(get_active_item()) < m_items.size())
+        prev_id = get_active_item_id();
+      rebuild_menu();
+      if (prev_id > 0)
+        set_active_item_id(prev_id);
+    }
+  }
+  Menu::process_action(action);
 }
 
 void
@@ -304,6 +372,7 @@ HostAdminMenu::rebuild_menu()
     return;
   }
 
+  m_seen_ui_revision = net->get_ui_revision();
   add_inactive(_("Tunnel Code: ") + net->get_tunnel_slug() +
                "  (" + std::to_string(net->get_connected_player_count()) + "/4 Players)");
 
@@ -333,7 +402,10 @@ HostAdminMenu::rebuild_menu()
     for (const auto& peer : peers)
     {
       int pid = peer.player_id;
-      std::string ptitle = "P" + std::to_string(pid + 1) + " (" + peer.nickname + ")";
+      std::string ptitle = "P" + std::to_string(pid + 1) + " (" + peer.nickname;
+      if (peer.ping_ms > 0)
+        ptitle += ", " + std::to_string(peer.ping_ms) + " ms";
+      ptitle += ")";
 
       add_entry(_("TP ") + ptitle + _(" to Me"), [this, pid]() {
         if (NetworkManager::current())

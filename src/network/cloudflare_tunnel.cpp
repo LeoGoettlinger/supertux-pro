@@ -49,6 +49,7 @@
 #  include <fcntl.h>
 #  include <netdb.h>
 #  include <netinet/in.h>
+#  include <netinet/tcp.h>
 #  include <signal.h>
 #  include <sys/socket.h>
 #  include <sys/stat.h>
@@ -228,10 +229,22 @@ bool direct_http_post_socket(const std::string& host, uint16_t port, const std::
   SOCKET sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (sock == INVALID_SOCKET)
     return false;
+  BOOL nodelay = TRUE;
+  ::setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+  DWORD timeout_ms = 4000;
+  ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+  ::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
 #else
   int sock = ::socket(AF_INET, SOCK_STREAM, 0);
   if (sock < 0)
     return false;
+  int nodelay = 1;
+  ::setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+  timeval tv{};
+  tv.tv_sec = 4;
+  tv.tv_usec = 0;
+  ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  ::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 #endif
 
   sockaddr_in addr{};
@@ -856,6 +869,7 @@ CloudflaredProcess::worker_run(uint16_t local_http_port, std::string exe_dir_hin
 
 LocalHttpTunnelServer::LocalHttpTunnelServer() :
   m_running(false),
+  m_active_handlers(0),
   m_bound_port(0),
 #ifdef _WIN32
   m_listen_sock(static_cast<uintptr_t>(INVALID_SOCKET)),
@@ -947,6 +961,12 @@ LocalHttpTunnelServer::stop()
   if (m_accept_thread.joinable())
     m_accept_thread.join();
 
+  // Wait for any in-flight HTTP connection handlers (including keep-alive loops) to finish cleanly
+  for (int wait_i = 0; wait_i < 250 && m_active_handlers.load() > 0; ++wait_i)
+  {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+
   std::lock_guard<std::mutex> lock(m_mutex);
   m_pending_joins.clear();
   m_sessions.clear();
@@ -967,7 +987,7 @@ LocalHttpTunnelServer::accept_loop()
     {
       if (!m_running.load())
         break;
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
       continue;
     }
 #else
@@ -977,85 +997,153 @@ LocalHttpTunnelServer::accept_loop()
     {
       if (!m_running.load())
         break;
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
       continue;
     }
 #endif
-    handle_connection(static_cast<uintptr_t>(cs));
+    uintptr_t sock_val = static_cast<uintptr_t>(cs);
+    if (m_active_handlers.load() < 16)
+    {
+      m_active_handlers.fetch_add(1);
+      std::thread([this, sock_val]() {
+        handle_connection(sock_val);
+        m_active_handlers.fetch_sub(1);
+      }).detach();
+    }
+    else
+    {
+      handle_connection(sock_val);
+    }
   }
 }
 
 void
 LocalHttpTunnelServer::handle_connection(uintptr_t client_sock)
 {
+#ifdef _WIN32
+  {
+    BOOL nodelay = TRUE;
+    ::setsockopt(static_cast<SOCKET>(client_sock), IPPROTO_TCP, TCP_NODELAY,
+                 reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+    DWORD timeout_ms = 2000;
+    ::setsockopt(static_cast<SOCKET>(client_sock), SOL_SOCKET, SO_RCVTIMEO,
+                 reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+    ::setsockopt(static_cast<SOCKET>(client_sock), SOL_SOCKET, SO_SNDTIMEO,
+                 reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+  }
+#else
+  {
+    int nodelay = 1;
+    ::setsockopt(static_cast<int>(client_sock), IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+    timeval tv{};
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+    ::setsockopt(static_cast<int>(client_sock), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(static_cast<int>(client_sock), SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+  }
+#endif
+
   std::string raw;
-  raw.reserve(2048);
+  raw.reserve(4096);
   std::array<char, 2048> buf{};
 
-  size_t header_end = std::string::npos;
-  size_t content_len = 0;
-
-  for (int iter = 0; iter < 32; ++iter)
+  while (m_running.load())
   {
-#ifdef _WIN32
-    int got = ::recv(static_cast<SOCKET>(client_sock), buf.data(), static_cast<int>(buf.size()), 0);
-#else
-    ssize_t got = ::recv(static_cast<int>(client_sock), buf.data(), buf.size(), 0);
-#endif
-    if (got <= 0)
-      break;
-    raw.append(buf.data(), static_cast<size_t>(got));
+    size_t header_end = raw.find("\r\n\r\n");
+    size_t content_len = 0;
+    bool client_wants_close = false;
 
-    if (header_end == std::string::npos)
-    {
-      header_end = raw.find("\r\n\r\n");
-      if (header_end != std::string::npos)
+    auto parse_headers = [&](const std::string& hdr_block) {
+      std::string lower_hdrs = hdr_block;
+      for (char& ch : lower_hdrs)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      size_t cl_pos = lower_hdrs.find("content-length:");
+      if (cl_pos != std::string::npos)
       {
-        std::string hdrs = raw.substr(0, header_end);
-        std::string lower_hdrs = hdrs;
-        for (char& ch : lower_hdrs)
-          ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        size_t cl_pos = lower_hdrs.find("content-length:");
-        if (cl_pos != std::string::npos)
-        {
-          size_t val_start = cl_pos + std::strlen("content-length:");
-          size_t line_end = lower_hdrs.find("\r\n", val_start);
-          std::string num_str = trim_str(lower_hdrs.substr(val_start, line_end - val_start));
-          try { content_len = static_cast<size_t>(std::stoul(num_str)); } catch (...) { content_len = 0; }
-        }
+        size_t val_start = cl_pos + std::strlen("content-length:");
+        size_t line_end = lower_hdrs.find("\r\n", val_start);
+        std::string num_str = trim_str(lower_hdrs.substr(val_start, line_end - val_start));
+        try { content_len = static_cast<size_t>(std::stoul(num_str)); } catch (...) { content_len = 0; }
+      }
+      if (lower_hdrs.find("connection: close") != std::string::npos)
+        client_wants_close = true;
+    };
+
+    if (header_end != std::string::npos)
+      parse_headers(raw.substr(0, header_end));
+
+    while (m_running.load() && (header_end == std::string::npos || raw.size() < header_end + 4 + content_len))
+    {
+#ifdef _WIN32
+      int got = ::recv(static_cast<SOCKET>(client_sock), buf.data(), static_cast<int>(buf.size()), 0);
+#else
+      ssize_t got = ::recv(static_cast<int>(client_sock), buf.data(), buf.size(), 0);
+#endif
+      if (got <= 0)
+      {
+        close_tcp_socket(client_sock);
+        return;
+      }
+      raw.append(buf.data(), static_cast<size_t>(got));
+      if (header_end == std::string::npos)
+      {
+        header_end = raw.find("\r\n\r\n");
+        if (header_end != std::string::npos)
+          parse_headers(raw.substr(0, header_end));
+      }
+      if (raw.size() > 262144) // Guard against oversized malformed payloads
+      {
+        close_tcp_socket(client_sock);
+        return;
       }
     }
 
-    if (header_end != std::string::npos && raw.size() >= header_end + 4 + content_len)
+    if (!m_running.load() || header_end == std::string::npos)
       break;
-  }
 
-  std::string resp_body = "ERR";
-  if (header_end != std::string::npos)
-  {
+    const size_t total_req_bytes = header_end + 4 + content_len;
     size_t first_line_end = raw.find("\r\n");
     std::string req_line = raw.substr(0, first_line_end);
     std::istringstream iss(req_line);
     std::string method, path;
     iss >> method >> path;
     std::string body = raw.substr(header_end + 4, content_len);
-    resp_body = handle_http_request(method, path, body);
+    raw.erase(0, total_req_bytes);
+
+    std::string resp_body = handle_http_request(method, path, body);
+
+    std::ostringstream resp;
+    resp << "HTTP/1.1 200 OK\r\n"
+         << "Content-Type: text/plain; charset=utf-8\r\n"
+         << "Cache-Control: no-store\r\n"
+         << "Content-Length: " << resp_body.size() << "\r\n"
+         << "Connection: " << (client_wants_close ? "close" : "keep-alive") << "\r\n\r\n"
+         << resp_body;
+    std::string out = resp.str();
+
+    size_t sent_total = 0;
+    bool send_failed = false;
+    while (sent_total < out.size())
+    {
+#ifdef _WIN32
+      int s = ::send(static_cast<SOCKET>(client_sock), out.data() + sent_total,
+                     static_cast<int>(out.size() - sent_total), 0);
+#else
+      ssize_t s = ::send(static_cast<int>(client_sock), out.data() + sent_total,
+                         out.size() - sent_total, 0);
+#endif
+      if (s <= 0)
+      {
+        send_failed = true;
+        break;
+      }
+      sent_total += static_cast<size_t>(s);
+    }
+
+    if (send_failed || client_wants_close)
+      break;
   }
 
-  std::ostringstream resp;
-  resp << "HTTP/1.1 200 OK\r\n"
-       << "Content-Type: text/plain; charset=utf-8\r\n"
-       << "Cache-Control: no-store\r\n"
-       << "Content-Length: " << resp_body.size() << "\r\n"
-       << "Connection: close\r\n\r\n"
-       << resp_body;
-  std::string out = resp.str();
-
-#ifdef _WIN32
-  ::send(static_cast<SOCKET>(client_sock), out.data(), static_cast<int>(out.size()), 0);
-#else
-  ::send(static_cast<int>(client_sock), out.data(), out.size(), 0);
-#endif
   close_tcp_socket(client_sock);
 }
 
@@ -1114,11 +1202,13 @@ LocalHttpTunnelServer::handle_http_request(const std::string& /*method*/,
   {
     // Body lines:
     // TOKEN:<token>
+    // PING:<ms>
     // INPUT:<hex>
     // REL:<hex> (zero or more)
     std::istringstream iss(body);
     std::string line;
     std::string token;
+    int reported_ping_ms = -1;
     std::vector<uint8_t> client_input;
     std::vector<std::vector<uint8_t>> client_rels;
 
@@ -1127,6 +1217,10 @@ LocalHttpTunnelServer::handle_http_request(const std::string& /*method*/,
       line = trim_str(line);
       if (line.rfind("TOKEN:", 0) == 0)
         token = line.substr(6);
+      else if (line.rfind("PING:", 0) == 0)
+      {
+        try { reported_ping_ms = std::stoi(line.substr(5)); } catch (...) {}
+      }
       else if (line.rfind("INPUT:", 0) == 0)
         client_input = hex_decode(line.substr(6));
       else if (line.rfind("REL:", 0) == 0)
@@ -1161,13 +1255,15 @@ LocalHttpTunnelServer::handle_http_request(const std::string& /*method*/,
     }
 
     sess.last_seen_ms = tnow;
+    if (reported_ping_ms >= 0)
+      sess.client_ping_ms = reported_ping_ms;
     if (!client_input.empty())
       sess.latest_client_packet = std::move(client_input);
-    // Append any client->host reliable events into latest_client_packet queue via special prefix if needed
-    for (const auto& rel : client_rels)
+    for (auto& rel : client_rels)
     {
-      // Store reliable packet as latest if prefixed
-      sess.latest_client_packet = rel;
+      sess.incoming_reliable_packets.push_back(std::move(rel));
+      if (sess.incoming_reliable_packets.size() > 64)
+        sess.incoming_reliable_packets.pop_front();
     }
 
     std::ostringstream out;
@@ -1310,6 +1406,7 @@ LocalHttpTunnelServer::pull_client_updates()
     {
       res.push_back(it->second);
       it->second.latest_client_packet.clear();
+      it->second.incoming_reliable_packets.clear();
     }
     ++it;
   }
@@ -1322,6 +1419,7 @@ LocalHttpTunnelServer::pull_client_updates()
 
 TunnelHttpClient::TunnelHttpClient() :
   m_running(false),
+  m_ping_ms(0),
   m_worker(),
   m_mutex(),
   m_phase(Phase::DISCONNECTED),
@@ -1367,6 +1465,7 @@ TunnelHttpClient::connect_to_slug(const std::string& slug_or_url, const std::str
     m_incoming_reliable.clear();
   }
 
+  m_ping_ms.store(0);
   m_running.store(true);
   m_worker = std::thread(&TunnelHttpClient::worker_loop, this, base_url, nickname);
   return true;
@@ -1379,6 +1478,7 @@ TunnelHttpClient::disconnect()
   if (m_worker.joinable())
     m_worker.join();
 
+  m_ping_ms.store(0);
   std::lock_guard<std::mutex> lock(m_mutex);
   m_phase = Phase::DISCONNECTED;
   m_token.clear();
@@ -1421,6 +1521,12 @@ TunnelHttpClient::get_status_text() const
   return m_status_text;
 }
 
+int
+TunnelHttpClient::get_ping_ms() const
+{
+  return m_ping_ms.load();
+}
+
 void
 TunnelHttpClient::set_outgoing_input(const std::vector<uint8_t>& pkt)
 {
@@ -1456,7 +1562,7 @@ TunnelHttpClient::pop_reliable_packets()
 }
 
 bool
-TunnelHttpClient::http_post(const std::string& url, const std::string& body, std::string& out_response)
+TunnelHttpClient::http_post(void* curl_handle, const std::string& url, const std::string& body, std::string& out_response)
 {
   out_response.clear();
 
@@ -1481,7 +1587,13 @@ TunnelHttpClient::http_post(const std::string& url, const std::string& body, std
   }
 
 #ifdef HAVE_CURL
-  CURL* curl = curl_easy_init();
+  CURL* curl = static_cast<CURL*>(curl_handle);
+  bool owns_handle = false;
+  if (!curl)
+  {
+    curl = curl_easy_init();
+    owns_handle = true;
+  }
   if (!curl)
     return false;
 
@@ -1494,15 +1606,21 @@ TunnelHttpClient::http_post(const std::string& url, const std::string& body, std
   curl_easy_setopt(curl, CURLOPT_USERAGENT, "SuperTux-P2P/1.0");
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 4000L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 5000L);
+  curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+#  ifdef CURLOPT_TCP_NODELAY
+  curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
+#  endif
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 3500L);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 4500L);
 
   CURLcode res = curl_easy_perform(curl);
   long http_code = 0;
   curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-  curl_easy_cleanup(curl);
+  if (owns_handle)
+    curl_easy_cleanup(curl);
   return (res == CURLE_OK && http_code == 200);
 #else
+  (void)curl_handle;
   return false;
 #endif
 }
@@ -1510,13 +1628,32 @@ TunnelHttpClient::http_post(const std::string& url, const std::string& body, std
 void
 TunnelHttpClient::worker_loop(std::string base_url, std::string nickname)
 {
+#ifdef HAVE_CURL
+  struct PersistentCurlGuard final
+  {
+    CURL* handle = nullptr;
+    PersistentCurlGuard() : handle(curl_easy_init()) {}
+    ~PersistentCurlGuard()
+    {
+      if (handle)
+        curl_easy_cleanup(handle);
+    }
+  } curl_guard;
+  void* persistent_curl = curl_guard.handle;
+#else
+  void* persistent_curl = nullptr;
+#endif
+
   // Step 1: Request 4-digit PIN from Host via POST /join
   std::string join_resp;
   bool joined = false;
   for (int attempt = 0; attempt < 8 && m_running.load(); ++attempt)
   {
-    if (http_post(base_url + "/join", nickname, join_resp))
+    const uint64_t req_t0 = now_ms();
+    if (http_post(persistent_curl, base_url + "/join", nickname, join_resp))
     {
+      const int rtt = static_cast<int>(now_ms() - req_t0);
+      m_ping_ms.store(std::max(1, rtt));
       std::istringstream iss(join_resp);
       std::string line, pin, tok;
       while (std::getline(iss, line))
@@ -1547,10 +1684,12 @@ TunnelHttpClient::worker_loop(std::string base_url, std::string nickname)
     return;
   }
 
-  // Step 2: Poll Host (waiting for 4-digit PIN approval, then streaming gameplay at ~40 Hz)
+  // Step 2: Poll Host over persistent Keep-Alive TLS/TCP (zero repeated TLS handshakes!)
   int consecutive_failures = 0;
+  float smoothed_ping = static_cast<float>(m_ping_ms.load());
   while (m_running.load())
   {
+    const uint64_t tick_t0 = now_ms();
     std::string token;
     Phase cur_phase;
     std::vector<uint8_t> out_in;
@@ -1564,15 +1703,24 @@ TunnelHttpClient::worker_loop(std::string base_url, std::string nickname)
     }
 
     std::ostringstream req_body;
-    req_body << "TOKEN:" << token << "\n";
+    req_body << "TOKEN:" << token << "\n"
+             << "PING:" << m_ping_ms.load() << "\n";
     if (!out_in.empty())
       req_body << "INPUT:" << hex_encode(out_in) << "\n";
     for (const auto& r : out_rel)
       req_body << "REL:" << hex_encode(r) << "\n";
 
     std::string poll_resp;
-    if (!http_post(base_url + "/poll", req_body.str(), poll_resp))
+    const uint64_t rtt_start = now_ms();
+    if (!http_post(persistent_curl, base_url + "/poll", req_body.str(), poll_resp))
     {
+      // Re-queue reliable packets so nothing is lost across a transient network hiccup
+      if (!out_rel.empty())
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto it = out_rel.rbegin(); it != out_rel.rend(); ++it)
+          m_outgoing_reliable.push_front(*it);
+      }
       ++consecutive_failures;
       if (consecutive_failures > 25)
       {
@@ -1584,6 +1732,12 @@ TunnelHttpClient::worker_loop(std::string base_url, std::string nickname)
       std::this_thread::sleep_for(std::chrono::milliseconds(150));
       continue;
     }
+
+    const int sample_rtt = std::max(1, static_cast<int>(now_ms() - rtt_start));
+    smoothed_ping = (smoothed_ping <= 0.0f)
+      ? static_cast<float>(sample_rtt)
+      : (smoothed_ping * 0.75f + static_cast<float>(sample_rtt) * 0.25f);
+    m_ping_ms.store(std::max(1, static_cast<int>(smoothed_ping + 0.5f)));
 
     consecutive_failures = 0;
     std::istringstream iss(poll_resp);
@@ -1620,7 +1774,7 @@ TunnelHttpClient::worker_loop(std::string base_url, std::string nickname)
     }
     else if (status == "WAITING")
     {
-      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      std::this_thread::sleep_for(std::chrono::milliseconds(180));
     }
     else if (status == "APPROVED")
     {
@@ -1637,7 +1791,12 @@ TunnelHttpClient::worker_loop(std::string base_url, std::string nickname)
         for (auto& r : rels)
           m_incoming_reliable.push_back(std::move(r));
       }
-      std::this_thread::sleep_for(std::chrono::milliseconds(22)); // ~45 Hz over HTTPS keep-alive/tunnel
+      // Adaptive frame pacing targeting ~60 Hz (16 ms) without busy-spinning if RTT already took >= 16 ms
+      const uint64_t elapsed_ms = now_ms() - tick_t0;
+      if (elapsed_ms < 16ULL)
+        std::this_thread::sleep_for(std::chrono::milliseconds(16ULL - elapsed_ms));
+      else
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     else
     {

@@ -133,7 +133,9 @@ public:
     int player_id = -1;
     bool kicked = false;
     uint64_t last_seen_ms = 0;
+    int client_ping_ms = 0;
     std::vector<uint8_t> latest_client_packet;
+    std::deque<std::vector<uint8_t>> incoming_reliable_packets;
     std::deque<std::vector<uint8_t>> outgoing_reliable_packets;
   };
 
@@ -173,6 +175,7 @@ private:
 
 private:
   std::atomic<bool> m_running;
+  std::atomic<int> m_active_handlers;
   uint16_t m_bound_port;
   uintptr_t m_listen_sock;
   std::thread m_accept_thread;
@@ -215,6 +218,7 @@ public:
   std::string get_slug() const;
   int get_assigned_player_id() const;
   std::string get_status_text() const;
+  int get_ping_ms() const;
 
   /** Update latest client input packet to be sent on next poll cycle (~60 Hz). */
   void set_outgoing_input(const std::vector<uint8_t>& pkt);
@@ -226,10 +230,11 @@ public:
 
 private:
   void worker_loop(std::string base_url, std::string nickname);
-  bool http_post(const std::string& url, const std::string& body, std::string& out_response);
+  bool http_post(void* curl_handle, const std::string& url, const std::string& body, std::string& out_response);
 
 private:
   std::atomic<bool> m_running;
+  std::atomic<int> m_ping_ms;
   std::thread m_worker;
 
   mutable std::mutex m_mutex;
