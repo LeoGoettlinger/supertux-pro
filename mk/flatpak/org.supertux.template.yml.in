@@ -15,6 +15,23 @@ finish-args:
   - --share=network
   - --device=all
 modules:
+  - name: cloudflared
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 cloudflared /app/bin/cloudflared
+    sources:
+      - type: file
+        url: https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64
+        sha256: 56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf
+        dest-filename: cloudflared
+        only-arches:
+          - x86_64
+      - type: file
+        url: https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-arm64
+        sha256: 04a7b7f08bce85d56b26ffe1fdbfbb21a074495a363d16f0783c40e25b5c5281
+        dest-filename: cloudflared
+        only-arches:
+          - aarch64
   - external/shared-modules/physfs/physfs.json
   - name: glm
     buildsystem: cmake
@@ -34,6 +51,3 @@ modules:
     sources:
       - type:   dir
         path:   .
-      - type:   git
-        url:    https://github.com/SuperTux/supertux.git
-        branch: master

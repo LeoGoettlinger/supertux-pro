@@ -28,6 +28,7 @@
 #include "editor/editor.hpp"
 #include "math/aatriangle.hpp"
 #include "math/rect.hpp"
+#include "network/network_manager.hpp"
 #include "object/ambient_light.hpp"
 #include "object/background.hpp"
 #include "object/bullet.hpp"
@@ -486,6 +487,10 @@ Sector::draw(DrawingContext& context)
   context.scale(transform.second);
 
   GameObjectManager::draw(context);
+
+  if (NetworkManager::current()) {
+    NetworkManager::current()->draw_sector_overlay(context);
+  }
 
   if (g_debug.show_collision_rects) {
     m_collision_system->draw(context);

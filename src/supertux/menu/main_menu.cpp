@@ -53,6 +53,8 @@ MainMenu::MainMenu()
 {
   add_entry(MNID_WORLDSET_STORY, _("Start Game"));
   add_entry(MNID_WORLDSET_CONTRIB, _("Contrib Levels"));
+  add_submenu(_("Online Multiplayer (Max 4P)"), MenuStorage::P2P_MENU);
+  add_submenu(_("Local Multiplayer (Max 2P)"), MenuStorage::MULTIPLAYER_MENU);
   // TODO: Manage to build OpenSSL for Emscripten so we can build CURL so we can
   //       build the add-ons so we can re-enable them.
   //       Also see src/addon/downloader.*pp

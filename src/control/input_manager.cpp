@@ -21,11 +21,13 @@
 #include "control/joystick_config.hpp"
 #include "control/joystick_manager.hpp"
 #include "control/keyboard_manager.hpp"
+#include "network/network_manager.hpp"
 #include "supertux/gameconfig.hpp"
 #include "supertux/globals.hpp"
 #include "util/log.hpp"
 
-static constexpr int MAX_PLAYERS = 4;
+static constexpr int MAX_LOCAL_PLAYERS = 2;
+static constexpr int MAX_ONLINE_PLAYERS = 4;
 
 InputManager::InputManager(KeyboardConfig& keyboard_config,
                            JoystickConfig& joystick_config) :
@@ -58,7 +60,9 @@ InputManager::get_controller(int player_id)
 bool
 InputManager::can_add_user() const
 {
-  return get_num_users() < MAX_PLAYERS || g_config->multiplayer_no_limit;
+  const bool online_active = NetworkManager::current() && NetworkManager::current()->is_active();
+  const int limit = online_active ? MAX_ONLINE_PLAYERS : MAX_LOCAL_PLAYERS;
+  return get_num_users() < limit;
 }
 
 void

@@ -22,6 +22,7 @@
 #include "addon/addon_manager.hpp"
 #include "audio/sound_manager.hpp"
 #include "control/input_manager.hpp"
+#include "network/network_manager.hpp"
 #include "sprite/sprite_data.hpp"
 #include "sprite/sprite_manager.hpp"
 #include "squirrel/squirrel_virtual_machine.hpp"
@@ -119,6 +120,7 @@ private:
   std::unique_ptr<AddonManager> m_addon_manager;
   std::unique_ptr<Console> m_console;
   std::unique_ptr<GameManager> m_game_manager;
+  std::unique_ptr<NetworkManager> m_network_manager;
   std::unique_ptr<ScreenManager> m_screen_manager;
   std::unique_ptr<Savegame> m_savegame;
 

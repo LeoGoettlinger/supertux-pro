@@ -121,7 +121,9 @@ PlayerStatusHUD::draw(DrawingContext& context)
 
   if (m_player_status.is_item_pocket_allowed())
   {
-    for (int i = 0; i < InputManager::current()->get_num_users(); i++)
+    const int pocket_count = std::min(InputManager::current()->get_num_users(),
+                                      static_cast<int>(m_player_status.m_item_pockets.size()));
+    for (int i = 0; i < pocket_count; i++)
     {
       constexpr float POCKET_FADE_AT = .7f;
       constexpr float POCKET_FADE_MULT = 1.4f;

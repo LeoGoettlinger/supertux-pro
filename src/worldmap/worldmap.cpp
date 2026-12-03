@@ -21,6 +21,7 @@
 #include "audio/sound_manager.hpp"
 #include "gui/menu_manager.hpp"
 #include "gui/mousecursor.hpp"
+#include "network/network_manager.hpp"
 #include "physfs/util.hpp"
 #include "supertux/constants.hpp"
 #include "supertux/fadetoblack.hpp"
@@ -143,6 +144,11 @@ WorldMap::setup()
 
   m_in_world_select = false;
 
+  if (NetworkManager::current())
+  {
+    NetworkManager::current()->notify_worldmap_loaded(m_map_filename, m_sector ? m_sector->get_name() : "");
+  }
+
   MouseCursor::current()->set_visible(false);
 }
 
@@ -210,7 +216,8 @@ WorldMap::process_input(const Controller& controller)
     return;
   }
 
-  if (controller.pressed_any(Control::JUMP, Control::MENU_SELECT))
+  if (controller.pressed_any(Control::JUMP, Control::MENU_SELECT) &&
+      !(NetworkManager::current() && NetworkManager::current()->is_client()))
   {
     // some people define UP and JUMP on the same key...
     if (!controller.pressed(Control::UP)) {

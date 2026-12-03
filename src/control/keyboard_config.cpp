@@ -40,6 +40,8 @@ KeyboardConfig::KeyboardConfig() :
     Control::PEEK_RIGHT,
     Control::PEEK_UP,
     Control::PEEK_DOWN,
+    Control::LEASH_REEL,
+    Control::CUSTOM_CHECKPOINT,
     Control::CONSOLE,
     Control::CHEAT_MENU,
     Control::DEBUG_MENU
@@ -54,6 +56,8 @@ KeyboardConfig::KeyboardConfig() :
   m_keymap[SDL_SCANCODE_SPACE]     = {0, Control::JUMP};
   m_keymap[SDL_SCANCODE_LCTRL]     = {0, Control::ACTION};
   m_keymap[SDL_SCANCODE_LSHIFT]    = {0, Control::ITEM};
+  m_keymap[SDL_SCANCODE_R]         = {0, Control::LEASH_REEL};
+  m_keymap[SDL_SCANCODE_C]         = {0, Control::CUSTOM_CHECKPOINT};
   m_keymap[SDL_SCANCODE_ESCAPE]    = {0, Control::ESCAPE};
   m_keymap[SDL_SCANCODE_P]         = {0, Control::START};
   m_keymap[SDL_SCANCODE_PAUSE]     = {0, Control::START};

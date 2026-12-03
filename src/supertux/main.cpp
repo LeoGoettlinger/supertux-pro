@@ -142,6 +142,7 @@ Main::Main() :
   m_addon_manager(),
   m_console(),
   m_game_manager(),
+  m_network_manager(),
   m_screen_manager(),
   m_savegame(),
   m_downloader(), // Used for getting the version of the latest SuperTux release.
@@ -639,6 +640,7 @@ Main::launch_game(const CommandLineArguments& args)
   m_savegame = std::make_unique<Savegame>(m_profile_manager->get_current_profile(), "");
 
   m_game_manager.reset(new GameManager());
+  m_network_manager.reset(new NetworkManager());
   m_screen_manager.reset(new ScreenManager(*m_video_system, *m_input_manager));
 
   if (!args.filenames.empty())

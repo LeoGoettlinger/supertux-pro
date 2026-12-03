@@ -234,6 +234,8 @@ JoystickMenu::refresh()
     refresh_menu_item(Control::PEEK_RIGHT);
     refresh_menu_item(Control::PEEK_UP);
     refresh_menu_item(Control::PEEK_DOWN);
+    refresh_menu_item(Control::LEASH_REEL);
+    refresh_menu_item(Control::CUSTOM_CHECKPOINT);
 
     if (g_config->developer_mode) {
       refresh_menu_item(Control::CONSOLE);

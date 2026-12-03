@@ -468,6 +468,12 @@ public:
   void sideways_push(float delta);
 
   void multiplayer_prepare_spawn();
+  void p2p_revive_at(const Vector& pos);
+
+  inline Direction get_dir() const { return m_dir; }
+  inline bool is_ducked() const { return m_duck; }
+  inline bool is_backflipping() const { return m_backflipping; }
+  void p2p_force_action(const std::string& action);
 
   inline void set_ending_direction(int direction) { m_ending_direction = direction; }
   inline int get_ending_direction() const { return m_ending_direction; }
@@ -655,6 +661,7 @@ private:
   Timer m_sliding_rotation_timer;
   bool m_is_slidejump_falling;
   bool m_was_crawling_before_slide;
+  std::string m_p2p_forced_action;
 
 private:
   Player(const Player&) = delete;

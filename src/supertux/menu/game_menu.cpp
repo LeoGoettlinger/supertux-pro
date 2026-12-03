@@ -21,6 +21,7 @@
 #include "gui/dialog.hpp"
 #include "gui/menu_item.hpp"
 #include "gui/menu_manager.hpp"
+#include "network/network_manager.hpp"
 #include "supertux/fadetoblack.hpp"
 #include "supertux/game_manager.hpp"
 #include "supertux/game_session.hpp"
@@ -28,6 +29,7 @@
 #include "supertux/globals.hpp"
 #include "supertux/level.hpp"
 #include "supertux/menu/menu_storage.hpp"
+#include "supertux/menu/p2p_menu.hpp"
 #include "supertux/screen_manager.hpp"
 #include "supertux/sector.hpp"
 #include "object/player.hpp"
@@ -60,10 +62,37 @@ GameMenu::GameMenu() :
   }
 
   add_entry(MNID_CONTINUE, _("Continue"));
+
+  if (g_config && g_config->multiplayer_custom_checkpoints)
+  {
+    add_entry(MNID_PLACE_CUSTOM_CHECKPOINT, _("Set Checkpoint Here"));
+    if (NetworkManager::current() && NetworkManager::current()->has_custom_checkpoint())
+    {
+      add_entry(MNID_TELEPORT_CUSTOM_CHECKPOINT, _("Teleport to Custom Checkpoint"));
+    }
+  }
+
   add_entry(MNID_RESETLEVEL, _("Restart Level"));
 
-  if (Sector::current()->get_players()[0]->get_status().can_reach_checkpoint()) {
+  if (Sector::current()->get_players()[0]->get_status().can_reach_checkpoint() ||
+      (NetworkManager::current() && NetworkManager::current()->has_custom_checkpoint())) {
     add_entry(MNID_RESETLEVELCHECKPOINT, _("Restart from Checkpoint"));
+  }
+
+  if (NetworkManager::current() && NetworkManager::current()->is_host())
+  {
+    add_entry(MNID_HOST_ADMIN, _("Host Management (TP / 4-Digit PIN / Kick)"));
+  }
+
+  if (!NetworkManager::current() || !NetworkManager::current()->is_client())
+  {
+    add_entry(MNID_LEASH_SETTINGS, _("Leash Settings..."));
+  }
+
+  add_submenu(_("Online Multiplayer (Max 4P)"), MenuStorage::P2P_MENU);
+  if (!NetworkManager::current() || !NetworkManager::current()->is_active())
+  {
+    add_submenu(_("Local Multiplayer (Max 2P)"), MenuStorage::MULTIPLAYER_MENU);
   }
 
 #ifndef HIDE_NONMOBILE_OPTIONS
@@ -89,6 +118,32 @@ GameMenu::menu_action(MenuItem& item)
     case MNID_CONTINUE:
       MenuManager::instance().clear_menu_stack();
       GameSession::current()->toggle_pause();
+      break;
+
+    case MNID_PLACE_CUSTOM_CHECKPOINT:
+      MenuManager::instance().clear_menu_stack();
+      GameSession::current()->toggle_pause();
+      if (NetworkManager::current())
+      {
+        NetworkManager::current()->place_custom_checkpoint();
+      }
+      break;
+
+    case MNID_TELEPORT_CUSTOM_CHECKPOINT:
+      MenuManager::instance().clear_menu_stack();
+      GameSession::current()->toggle_pause();
+      if (NetworkManager::current())
+      {
+        NetworkManager::current()->teleport_to_custom_checkpoint();
+      }
+      break;
+
+    case MNID_HOST_ADMIN:
+      MenuManager::instance().push_menu(std::make_unique<HostAdminMenu>());
+      break;
+
+    case MNID_LEASH_SETTINGS:
+      MenuManager::instance().push_menu(std::make_unique<LeashSettingsMenu>());
       break;
 
     case MNID_RESETLEVEL:

@@ -18,6 +18,7 @@
 
 #include <cfloat>
 #include <fmt/format.h>
+#include <iomanip>
 #include <stdexcept>
 
 #include "audio/sound_manager.hpp"
@@ -26,6 +27,7 @@
 #include "gui/menu_manager.hpp"
 #include "gui/mousecursor.hpp"
 #include "math/vector.hpp"
+#include "network/network_manager.hpp"
 #include "object/camera.hpp"
 #include "object/endsequence_fireworks.hpp"
 #include "object/endsequence_walk.hpp"
@@ -562,6 +564,11 @@ GameSession::setup()
     m_currentsector->activate(m_currentsector->get_players()[0]->get_pos());
   }
   m_currentsector->get_singleton_by_type<MusicObject>().play_music(LEVEL_MUSIC);
+
+  if (NetworkManager::current() && !m_levelfile.empty())
+  {
+    NetworkManager::current()->notify_level_started(m_levelfile);
+  }
 
   int total_stats_to_be_collected = m_level->m_stats.m_total_coins + m_level->m_stats.m_total_secrets;
   if ((!m_levelintro_shown) && (total_stats_to_be_collected > 0) && m_savegame && !m_skip_intro) {

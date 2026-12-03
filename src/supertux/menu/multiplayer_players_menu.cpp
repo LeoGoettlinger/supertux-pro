@@ -31,7 +31,7 @@
 
 MultiplayerPlayersMenu::MultiplayerPlayersMenu()
 {
-  add_label(_("Multiplayer"));
+  add_label(_("Local Players (Max 2)"));
   add_hl();
 
   for (int i = 0; i < InputManager::current()->get_num_users(); i++)
