@@ -1,6 +1,23 @@
 SuperTux Release and Development Notes
 ======================================
 
+SuperTux Pro 0.7.1 (2026-11-27)
+-------------------------------
+First official **SuperTux Pro — Couch & Online Co-Op Edition** release!
+
+Highlights:
+- **Zero-Setup Online Multiplayer (Up to 4 Players)**:
+  - Automatic background Cloudflare Quick Tunnel (`trycloudflare.com`) with bundled `cloudflared` — no port forwarding, VPN, or account required.
+  - Pure C++ persistent Keep-Alive HTTPS client (`libcurl` + `TCP_NODELAY`) at ~60 Hz with velocity dead-reckoning smoothing, live RTT Ping (`ms`), and overhead player nicknames.
+  - Short Tunnel Code (`<slug>`) with 1-click clipboard copy/paste + **4-Digit Host Approval PIN (`0000`–`9999`)** + acoustic join notification.
+  - In-game **Host Administration Menu**: approve PINs live, Teleport All / individual players to Host, live-sync Leash & Checkpoint rules, and Kick players.
+- **Dedicated Local Couch Co-Op (Max 2 Players)**:
+  - Clean separation between Local 2P Couch Co-Op and Online 4P Multiplayer.
+- **Physical Co-Op Rope ("Leash") & Custom Checkpoints Anywhere**:
+  - Rigid rope position + velocity solver with zero rubberband bounce, Cliff Rescue Hang, active Reel-In (`R`), Chain / Star / Web topologies, 3 visual styles, and optional Custom Checkpoints Anywhere (`C` / `Down + C`).
+- **Pre-Bundled Multi-Platform Installers**:
+  - Self-contained `.exe`, `.msi`, macOS `arm64` & `x86_64` `.dmg`, `.AppImage`, `.deb`, and `.flatpak` packages with `cloudflared` included out of the box.
+
 SuperTux 0.7.0 (2026-03-15)
 ---------------------------
 The SuperTux Team is pleased to announce the stable release of version 0.7.0!
